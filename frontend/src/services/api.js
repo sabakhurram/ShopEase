@@ -108,3 +108,92 @@ export const getMyOrders = async (token) => {
 
   return data;
 };
+
+
+export const getAdminDashboard = async (token) => {
+  const response = await fetch(`${API_URL}/admin/dashboard`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to fetch dashboard data");
+  }
+
+  return data;
+};
+
+// GET: Fetch all products for Admin
+export const getAllProducts = async () => {
+  const response = await fetch(`${API_URL}/products`);
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to fetch products");
+  }
+
+  return data;
+};
+
+// POST: Add a new product
+export const addProduct = async (productData, token) => {
+  const response = await fetch(`${API_URL}/products`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(productData),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to add product");
+  }
+
+  return data;
+};
+
+// PUT: Update an existing product
+export const updateProduct = async (id, productData, token) => {
+  const response = await fetch(`${API_URL}/products/${id}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(productData),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to update product");
+  }
+
+  return data;
+};
+
+// DELETE: Remove a product
+export const deleteProduct = async (id, token) => {
+  const response = await fetch(`${API_URL}/products/${id}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to delete product");
+  }
+
+  return data;
+};
