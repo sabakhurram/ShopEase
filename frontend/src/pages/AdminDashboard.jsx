@@ -16,7 +16,9 @@ import React, { useState, useEffect } from "react";
 import { getAdminDashboard, getAllProducts,
   addProduct,
   updateProduct,
-  deleteProduct, } from "../services/api";
+  deleteProduct,
+ getAllOrders,
+  updateOrderStatus, } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import "./AdminDashboard.css";
 
@@ -30,10 +32,25 @@ const navigation = [
 ];
 
 const AdminDashboard = () => {
+   const navigate = useNavigate();
+const { user, token, logout } = useAuth();
+   const [activeTab, setActiveTab] = useState("overview");
     const [deleteError, setDeleteError] = useState("");
     const [deletingProductId, setDeletingProductId] = useState(null);
-
+const [selectedOrder, setSelectedOrder] = useState(null);
 const [showDeleteConfirmId, setShowDeleteConfirmId] = useState(null);
+const [orderSearch, setOrderSearch] = useState("");
+const [orderStatusFilter, setOrderStatusFilter] = useState("All");
+const [customerSearch, setCustomerSearch] = useState("");
+const [settingsSaved, setSettingsSaved] = useState(false);
+const [dashboardPreferences, setDashboardPreferences] = useState(() => {
+  try {
+    const saved = localStorage.getItem("shopease-admin-preferences");
+    return saved ? JSON.parse(saved) : { emailNotifications: true, compactTables: false };
+  } catch {
+    return { emailNotifications: true, compactTables: false };
+  }
+});
 const handleDeleteProduct = async (productId) => {
   try {
     setDeletingProductId(productId);
@@ -162,14 +179,56 @@ const handleAddProduct = async (e) => {
     setProductSaving(false);
   }
 };
+// Orders management states
+const [orders, setOrders] = useState([]);
+const [ordersLoading, setOrdersLoading] = useState(false);
+const [ordersError, setOrdersError] = useState("");
+const fetchOrders = async () => {
+  try {
+    setOrdersLoading(true);
+    setOrdersError("");
 
+    const data = await getAllOrders(token);
+
+    setOrders(data.orders || []);
+  } catch (error) {
+    setOrdersError(error.message || "Failed to fetch orders.");
+  } finally {
+    setOrdersLoading(false);
+  }
+};
+const handleUpdateOrderStatus = async (orderId, newStatus) => {
+  try {
+    setOrdersError("");
+
+    const data = await updateOrderStatus(orderId, newStatus, token);
+
+    setOrders((prevOrders) =>
+      prevOrders.map((order) =>
+        order._id === orderId ? data.order : order
+      )
+    );
+    setSelectedOrder((previousOrder) =>
+      previousOrder?._id === orderId ? data.order : previousOrder
+    );
+  } catch (error) {
+    setOrdersError(
+      error.message || "Unable to update order status."
+    );
+  }
+};
+
+useEffect(() => {
+  if (["orders", "customers", "analytics"].includes(activeTab) && token) {
+    fetchOrders();
+  }
+}, [activeTab, token]);
 const [productFormError, setProductFormError] = useState("");
 const [productSaving, setProductSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
+ 
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const navigate = useNavigate();
-const { user, token, logout } = useAuth();
+ 
 
 const [dashboardData, setDashboardData] = useState(null);
 const [dashboardLoading, setDashboardLoading] = useState(true);
@@ -225,7 +284,60 @@ useEffect(() => {
     logout();
     navigate("/login");
   };
+const filteredOrders = orders.filter((order) => {
+  const search = orderSearch.trim().toLowerCase();
+  const shortId = String(order._id || "").slice(-6).toLowerCase();
+  const fullId = String(order._id || "").toLowerCase();
+  const matchesSearch = !search ||
+    fullId.includes(search) || shortId.includes(search) ||
+    order.customer?.name?.toLowerCase().includes(search) ||
+    order.customer?.email?.toLowerCase().includes(search);
+  const matchesStatus = orderStatusFilter === "All" || order.orderStatus === orderStatusFilter;
+  return matchesSearch && matchesStatus;
+});
 
+const customerMap = new Map();
+orders.forEach((order) => {
+  const email = (order.customer?.email || "").trim().toLowerCase();
+  const name = (order.customer?.name || "Guest Customer").trim();
+  const key = email || name.toLowerCase();
+  if (!customerMap.has(key)) {
+    customerMap.set(key, { key, name, email: order.customer?.email || "—", phone: order.customer?.phone || "—", orders: 0, spent: 0, latestOrder: order.createdAt });
+  }
+  const customer = customerMap.get(key);
+  customer.orders += 1;
+  customer.spent += Number(order.total || 0);
+  if (new Date(order.createdAt) > new Date(customer.latestOrder)) customer.latestOrder = order.createdAt;
+  if (customer.phone === "—" && order.customer?.phone) customer.phone = order.customer.phone;
+});
+const customerRecords = Array.from(customerMap.values()).sort((a, b) => b.spent - a.spent);
+const filteredCustomers = customerRecords.filter((customer) => {
+  const search = customerSearch.trim().toLowerCase();
+  return !search || customer.name.toLowerCase().includes(search) || customer.email.toLowerCase().includes(search) || customer.phone.toLowerCase().includes(search);
+});
+const analyticsSummary = orders.reduce((summary, order) => {
+  summary.orders += 1;
+  summary.revenue += Number(order.total || 0);
+  summary.statuses[order.orderStatus || "Pending"] = (summary.statuses[order.orderStatus || "Pending"] || 0) + 1;
+  (order.items || []).forEach((item) => {
+    const name = item.name || "Unnamed product";
+    summary.products[name] = (summary.products[name] || 0) + Number(item.quantity || 0);
+  });
+  return summary;
+}, { orders: 0, revenue: 0, statuses: {}, products: {} });
+const topProducts = Object.entries(analyticsSummary.products).sort((a, b) => b[1] - a[1]).slice(0, 5);
+const maxTopProduct = Math.max(1, ...topProducts.map((item) => item[1]));
+const maxStatusCount = Math.max(1, ...Object.values(analyticsSummary.statuses));
+const saveDashboardPreferences = (nextPreferences) => {
+  setDashboardPreferences(nextPreferences);
+  try {
+    localStorage.setItem("shopease-admin-preferences", JSON.stringify(nextPreferences));
+    setSettingsSaved(true);
+    window.setTimeout(() => setSettingsSaved(false), 2200);
+  } catch {
+    setSettingsSaved(false);
+  }
+};
   const renderContent = () => {
     switch (activeTab) {
       case "overview":
@@ -586,24 +698,314 @@ case "products":
   );
 
 
-      default:
+
+case "orders":
+  return (
+    <div className="admin-products-section">
+      <div className="admin-panel">
+        <div className="admin-panel-heading">
+          <div>
+            <h3>Orders Management</h3>
+            <p>View and manage customer orders</p>
+          </div>
+
+          <button
+            className="admin-add-btn"
+            onClick={fetchOrders}
+            disabled={ordersLoading}
+          >
+            {ordersLoading ? "Refreshing..." : "Refresh Orders"}
+          </button>
+        </div>
+
+        <div className="orders-filter-bar">
+          <input
+            type="search"
+            aria-label="Search orders"
+            placeholder="Search by Order ID, customer name or email..."
+            value={orderSearch}
+            onChange={(e) => setOrderSearch(e.target.value)}
+          />
+          <select aria-label="Filter orders by status" value={orderStatusFilter} onChange={(e) => setOrderStatusFilter(e.target.value)}>
+            <option value="All">All Orders</option>
+            <option value="Pending">Pending</option>
+            <option value="Processing">Processing</option>
+            <option value="Shipped">Shipped</option>
+            <option value="Delivered">Delivered</option>
+            <option value="Cancelled">Cancelled</option>
+          </select>
+        </div>
+
+        {ordersError && (
+          <div className="admin-error-message">{ordersError}</div>
+        )}
+
+        {ordersLoading ? (
+          <div className="admin-empty-state">
+            <p>Loading orders...</p>
+          </div>
+        ) : filteredOrders.length === 0 ? (
+          <div className="admin-empty-state">
+            <ShoppingCart size={30} />
+            <p>No matching orders found.</p>
+          </div>
+        ) : (
+          <div className="admin-products-table-wrapper">
+            <table className="admin-products-table">
+              <thead>
+                <tr>
+                  <th>Order ID</th>
+                  <th>Customer</th>
+                  <th>Date</th>
+                  <th>Total</th>
+                  <th>Payment</th>
+                  <th>Order Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+
+              <tbody>
+              {filteredOrders.map((order) => (
+                  <tr key={order._id}>
+                    <td>#{order._id.slice(-6).toUpperCase()}</td>
+
+                    <td>
+                      <div className="admin-product-info">
+                        <span>
+                          <strong>{order.customer?.name || "Unknown"}</strong>
+                          <br />
+                          <small>{order.customer?.email || "No email"}</small>
+                        </span>
+                      </div>
+                    </td>
+
+                    <td>
+                      {new Date(order.createdAt).toLocaleDateString()}
+                    </td>
+
+                    <td>
+                      ${Number(order.total || 0).toLocaleString("en-US")}
+                    </td>
+
+                    <td>
+                      <span className="order-status">
+                        {order.paymentStatus || "Pending"}
+                      </span>
+                      <br />
+                      <small>{order.paymentMethod || "COD"}</small>
+                    </td>
+
+                    <td>
+                      <select
+                        value={order.orderStatus}
+                        onChange={(e) =>
+                          handleUpdateOrderStatus(order._id, e.target.value)
+                        }
+                        className="admin-order-status-select"
+                      >
+                        <option value="Pending">Pending</option>
+                        <option value="Processing">Processing</option>
+                        <option value="Shipped">Shipped</option>
+                        <option value="Delivered">Delivered</option>
+                        <option value="Cancelled">Cancelled</option>
+                      </select>
+                    </td>
+
+                    <td>
+                      <button
+                        className="admin-view-details-btn"
+                        onClick={() => setSelectedOrder(order)}
+                      >
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Order Details Modal */}
+        {selectedOrder && (
+          <div
+            className="order-modal-overlay"
+            onClick={() => setSelectedOrder(null)}
+          >
+            <div
+              className="order-details-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="order-modal-header">
+                <div>
+                  <h3>Order Details</h3>
+                  <p>
+                    Order #{selectedOrder._id.slice(-6).toUpperCase()}
+                  </p>
+                </div>
+
+                <button
+                  className="order-modal-close"
+                  onClick={() => setSelectedOrder(null)}
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="order-modal-body">
+                <p>
+                  <strong>Order Date:</strong>{" "}
+                  {new Date(selectedOrder.createdAt).toLocaleString()}
+                </p>
+
+                <h4>Customer Information</h4>
+                <p><strong>Name:</strong> {selectedOrder.customer?.name || "N/A"}</p>
+                <p><strong>Email:</strong> {selectedOrder.customer?.email || "N/A"}</p>
+                <p><strong>Phone:</strong> {selectedOrder.customer?.phone || "N/A"}</p>
+
+                <h4>Shipping Address</h4>
+                <p>
+                  {selectedOrder.shippingAddress?.address || "N/A"},
+                  {" "}{selectedOrder.shippingAddress?.city || ""}
+                </p>
+                <p>
+                  <strong>Postal Code:</strong>{" "}
+                  {selectedOrder.shippingAddress?.postalCode || "N/A"}
+                </p>
+                <p>
+                  <strong>Delivery Instructions:</strong>{" "}
+                  {selectedOrder.shippingAddress?.deliveryInstructions || "None"}
+                </p>
+
+                <h4>Products</h4>
+                {selectedOrder.items?.map((item, index) => (
+                  <div className="order-modal-product" key={index}>
+                    <img
+                      src={item.image || "https://placehold.co/80x80?text=Product"}
+                      alt={item.name}
+                    />
+                    <div>
+                      <strong>{item.name}</strong>
+                      <p>Quantity: {item.quantity}</p>
+                      <p>Price: ${Number(item.price || 0).toFixed(2)}</p>
+                      <p>
+                        Item Total: $
+                        {(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+
+                <h4>Payment & Order Summary</h4>
+                <p>
+                  <strong>Subtotal:</strong> $
+                  {Number(selectedOrder.subtotal || 0).toFixed(2)}
+                </p>
+                <p>
+                  <strong>Shipping Fee:</strong> $
+                  {Number(selectedOrder.shippingFee || 0).toFixed(2)}
+                </p>
+                <p>
+                  <strong>Total:</strong> $
+                  {Number(selectedOrder.total || 0).toFixed(2)}
+                </p>
+                <p>
+                  <strong>Payment Method:</strong>{" "}
+                  {selectedOrder.paymentMethod || "COD"}
+                </p>
+                <p>
+                  <strong>Payment Status:</strong>{" "}
+                  {selectedOrder.paymentStatus || "Pending"}
+                </p>
+                <p>
+                  <strong>Order Status:</strong>{" "}
+                  {selectedOrder.orderStatus || "Pending"}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+
+
+      case "customers":
         return (
-          <div className="admin-panel admin-coming-soon">
-            <div>
-              <activePage.icon size={38} />
-              <h2>{activePage.label}</h2>
-              <p>
-                The {activePage.label.toLowerCase()} section
-                will be implemented in the next phase.
-              </p>
+          <div className="admin-new-section">
+            <div className="admin-section-intro">
+              <div><span className="admin-eyebrow">CUSTOMER DIRECTORY</span><h2>Customers</h2><p>Customers are grouped using the email address on their orders.</p></div>
+              <div className="admin-customer-total"><Users size={20} /><span>{customerRecords.length} customers</span></div>
+            </div>
+            <div className="admin-stats-grid admin-stats-grid-small">
+              <div className="admin-stat-card"><span>Total Customers</span><h3>{customerRecords.length}</h3><p>Unique customer records</p></div>
+              <div className="admin-stat-card"><span>Total Orders</span><h3>{orders.length}</h3><p>Orders placed by customers</p></div>
+              <div className="admin-stat-card"><span>Customer Revenue</span><h3>${customerRecords.reduce((sum, customer) => sum + customer.spent, 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}</h3><p>Sum of recorded order totals</p></div>
+            </div>
+            <div className="admin-panel">
+              <div className="admin-panel-heading"><div><h3>Customer Directory</h3><p>Search customer contact and purchase information</p></div></div>
+              <div className="admin-search-row"><input type="search" placeholder="Search name, email or phone..." value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} /></div>
+              {ordersLoading ? <div className="admin-empty-state">Loading customer records...</div> : ordersError ? <div className="admin-error-message">{ordersError}</div> : filteredCustomers.length === 0 ? <div className="admin-empty-state"><Users size={30}/><p>No customer records match your search.</p></div> : (
+                <div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Customer</th><th>Contact</th><th>Orders</th><th>Total Spent</th><th>Last Order</th></tr></thead><tbody>
+                  {filteredCustomers.map((customer) => <tr key={customer.key}><td><div className="admin-customer-cell"><span className="admin-customer-avatar">{customer.name.charAt(0).toUpperCase()}</span><strong>{customer.name}</strong></div></td><td><span>{customer.email}</span><small className="admin-table-subtext">{customer.phone}</small></td><td>{customer.orders}</td><td><strong>${customer.spent.toLocaleString("en-US", { maximumFractionDigits: 2 })}</strong></td><td>{customer.latestOrder ? new Date(customer.latestOrder).toLocaleDateString() : "—"}</td></tr>)}
+                </tbody></table></div>
+              )}
+              <p className="admin-data-note">Customer records are calculated from orders. Customers who have not placed an order will not appear here.</p>
             </div>
           </div>
         );
+
+      case "analytics":
+        return (
+          <div className="admin-new-section">
+            <div className="admin-section-intro"><div><span className="admin-eyebrow">STORE PERFORMANCE</span><h2>Analytics</h2><p>Insights calculated from the orders currently available in your store.</p></div><button className="admin-secondary-btn" onClick={fetchOrders} disabled={ordersLoading}>{ordersLoading ? "Refreshing..." : "Refresh data"}</button></div>
+            {ordersError && <div className="admin-error-message">{ordersError}</div>}
+            <div className="admin-stats-grid">
+              <div className="admin-stat-card"><span>Recorded Revenue</span><h3>${analyticsSummary.revenue.toLocaleString("en-US", { maximumFractionDigits: 2 })}</h3><p>All order statuses included</p></div>
+              <div className="admin-stat-card"><span>Total Orders</span><h3>{analyticsSummary.orders}</h3><p>Orders in the current dataset</p></div>
+              <div className="admin-stat-card"><span>Average Order Value</span><h3>${(analyticsSummary.orders ? analyticsSummary.revenue / analyticsSummary.orders : 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}</h3><p>Revenue divided by orders</p></div>
+              <div className="admin-stat-card"><span>Unique Customers</span><h3>{customerRecords.length}</h3><p>Based on order customer details</p></div>
+            </div>
+            <div className="admin-analytics-grid">
+              <div className="admin-panel"><div className="admin-panel-heading"><div><h3>Orders by Status</h3><p>Current order distribution</p></div></div>
+                {ordersLoading ? <p className="admin-data-note">Loading analytics...</p> : Object.keys(analyticsSummary.statuses).length === 0 ? <div className="admin-empty-state"><ChartNoAxesCombined size={30}/><p>No order data available yet.</p></div> : <div className="admin-bar-list">{Object.entries(analyticsSummary.statuses).map(([status, count]) => <div className="admin-bar-item" key={status}><div className="admin-bar-label"><span>{status}</span><strong>{count}</strong></div><div className="admin-bar-track"><span style={{ width: `${(count / maxStatusCount) * 100}%` }} /></div></div>)}</div>}
+              </div>
+              <div className="admin-panel"><div className="admin-panel-heading"><div><h3>Top Selling Products</h3><p>Ranked by units ordered</p></div></div>
+                {topProducts.length === 0 ? <div className="admin-empty-state"><Package size={30}/><p>Product sales will appear when orders contain items.</p></div> : <div className="admin-bar-list">{topProducts.map(([name, quantity]) => <div className="admin-bar-item" key={name}><div className="admin-bar-label"><span>{name}</span><strong>{quantity} units</strong></div><div className="admin-bar-track"><span style={{ width: `${(quantity / maxTopProduct) * 100}%` }} /></div></div>)}</div>}
+              </div>
+            </div>
+            <p className="admin-data-note">Note: Revenue here includes all order statuses and is not a date-filtered accounting report. For financial reporting, connect a dedicated analytics endpoint and define which statuses count as completed sales.</p>
+          </div>
+        );
+
+      case "settings":
+        return (
+          <div className="admin-new-section">
+            <div className="admin-section-intro"><div><span className="admin-eyebrow">PREFERENCES</span><h2>Settings</h2><p>Manage your admin profile overview and dashboard preferences.</p></div></div>
+            <div className="admin-settings-grid">
+              <div className="admin-panel"><div className="admin-panel-heading"><div><h3>Admin Profile</h3><p>Account details from your current login session</p></div></div>
+                <div className="admin-profile-summary"><span className="admin-profile-large-avatar">{user?.name?.charAt(0)?.toUpperCase() || "A"}</span><div><strong>{user?.name || "Admin"}</strong><p>{user?.email || "Email not available"}</p><span>Administrator</span></div></div>
+                <div className="admin-settings-info"><div><span>Display name</span><strong>{user?.name || "Admin"}</strong></div><div><span>Email address</span><strong>{user?.email || "Not available"}</strong></div><div><span>Role</span><strong>Administrator</strong></div></div>
+                <p className="admin-data-note">Profile editing is not enabled here because no profile-update API is currently connected.</p>
+              </div>
+              <div className="admin-panel"><div className="admin-panel-heading"><div><h3>Dashboard Preferences</h3><p>These preferences are saved in this browser</p></div></div>
+                <label className="admin-setting-option"><span><strong>Email notifications</strong><small>Enable dashboard notification preference</small></span><input type="checkbox" checked={dashboardPreferences.emailNotifications} onChange={(e) => saveDashboardPreferences({ ...dashboardPreferences, emailNotifications: e.target.checked })}/></label>
+                <label className="admin-setting-option"><span><strong>Compact tables</strong><small>Use a denser table layout where supported</small></span><input type="checkbox" checked={dashboardPreferences.compactTables} onChange={(e) => saveDashboardPreferences({ ...dashboardPreferences, compactTables: e.target.checked })}/></label>
+                {settingsSaved && <p className="admin-settings-saved">Preferences saved in this browser.</p>}
+                <p className="admin-data-note">These switches currently store display preferences only. They do not change email delivery or server-wide settings.</p>
+              </div>
+            </div>
+          </div>
+        );
+
+      default:
+        return <div className="admin-panel admin-coming-soon"><p>Section not found.</p></div>;
     }
   };
 
   return (
-    <div className="admin-layout">
+    <div className={`admin-layout ${dashboardPreferences.compactTables ? "admin-compact-tables" : ""}`}>
       {sidebarOpen && (
         <div
           className="admin-sidebar-overlay"

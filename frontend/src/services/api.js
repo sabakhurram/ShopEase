@@ -197,3 +197,45 @@ export const deleteProduct = async (id, token) => {
 
   return data;
 };
+
+
+// Admin: Fetch all orders
+export const getAllOrders = async (token) => {
+  const response = await fetch(`${API_URL}/admin/orders`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to fetch orders.");
+  }
+
+  return data;
+};
+
+// Admin: Update order status
+export const updateOrderStatus = async (orderId, orderStatus, token) => {
+  const response = await fetch(
+    `${API_URL}/admin/orders/${orderId}/status`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ orderStatus }),
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to update order status.");
+  }
+
+  return data;
+};
